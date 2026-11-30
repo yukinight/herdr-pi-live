@@ -77,6 +77,10 @@ replace Herdr's own `herdr-agent-state.ts` — that one is rewritten by
   and it continues reporting every state transition.
 - On session start, it sends the path or ID to Herdr before reporting state so
   Herdr can associate updates with the right session after `/new` or `/resume`.
+- After a pane has switched pi sessions (`/new`, `/resume`), Herdr 0.9.5 stops
+  ordering `herdr:pi` reports by `seq`, so the built-in integration's `idle` on
+  turn settle can land after ours. When background work is still running, the
+  extension reports again 2.5s after the turn settles.
 
 ## Verify
 

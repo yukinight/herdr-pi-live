@@ -108,6 +108,34 @@ test("binds a replacement session even when Pi reloads in the same millisecond",
   assert.equal(state.params.agent_session_id, "root-id");
 });
 
+test("re-asserts background work after the root turn settles", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const pi = setup(t);
+  pi.fire("session_start", { reason: "new" });
+  await pi.expectState("idle");
+  pi.fire("agent_start");
+  await pi.expectState("working");
+  pi.emit("subagents:started", { id: "agent-1" });
+  await pi.expectState("working");
+  pi.fire("agent_settled");
+  await pi.expectState("working");
+
+  // Herdr may apply the built-in integration's idle after ours; the delayed report wins it back.
+  t.mock.timers.tick(2500);
+  await pi.expectState("working");
+
+  pi.emit("subagents:completed", { id: "agent-1" });
+  await pi.expectState("idle");
+  pi.fire("agent_start");
+  await pi.expectState("working");
+  pi.fire("agent_settled");
+  await pi.expectState("idle");
+  const count = pi.sent.length;
+  t.mock.timers.tick(2500);
+  await setImmediate();
+  assert.equal(pi.sent.length, count, "no re-assert without background work");
+});
+
 test("does not report from headless sessions or after shutdown", async (t) => {
   const headless = setup(t, { mode: "rpc" });
   headless.fire("session_start", { reason: "startup" });

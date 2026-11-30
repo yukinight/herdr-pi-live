@@ -11,6 +11,9 @@ const endpoint =
 
 // Keep the sequence across reloads so Herdr accepts a replacement session's first report.
 const sequenceKey = Symbol.for("herdr-pi-live.report-seq");
+// Herdr 0.9.5 ignores seq for a pane once it has replaced a pi session (/new, /resume), so
+// the built-in integration's settle-time idle can land after ours. It retries within ~2s.
+const SETTLE_REASSERT_MS = 2500;
 
 function report(method, params) {
   const seq = Math.max((process[sequenceKey] ?? 0) + 1, Date.now() * 1000 + 500);
@@ -132,5 +135,8 @@ export default function (pi) {
     if (!sessionReady || !ctx.isIdle()) return;
     mainActive = false;
     publish();
+    if (agents.size > 0 || workflows.size > 0) {
+      setTimeout(publish, SETTLE_REASSERT_MS).unref?.();
+    }
   });
 }
