@@ -1,7 +1,7 @@
 {
   "name": "herdr-pi-live",
-  "version": "0.1.3",
-  "description": "Keep Herdr's pane status shown as working while pi background subagents or workflows are still running.",
+  "version": "0.2.0",
+  "description": "Keep Herdr App and Herdr TUI showing Pi as working while background subagents or workflows are still running.",
   "keywords": [
     "pi-package",
     "herdr",

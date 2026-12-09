@@ -49,8 +49,50 @@ function getSessionRef(ctx) {
   return id ? { agent_session_id: id } : undefined;
 }
 
+function attachCoreStatus(ctx, getOverride) {
+  // Pi exposes the terminal through a widget factory. Remove the empty widget immediately.
+  const key = "herdr-pi-live";
+  let terminal;
+  ctx.ui.setWidget(key, (tui) => {
+    terminal = tui.terminal;
+    return { render: () => [], invalidate() {} };
+  });
+  ctx.ui.setWidget(key, undefined);
+  const setStatus = terminal?.setProgramStatus;
+  if (!setStatus) return;
+
+  let native = { app: "pi", state: ctx.isIdle() ? "idle" : "working" };
+  let lastReport = JSON.stringify(native);
+  function publish() {
+    const override = getOverride();
+    const useOverride = override && native.state !== "clear" && native.state !== "blocked"
+      && (override.state === "blocked" || native.state !== "working");
+    const status = useOverride ? { app: native.app ?? "pi", ...override } : native;
+    const reportKey = JSON.stringify(status);
+    if (reportKey === lastReport) return;
+    lastReport = reportKey;
+    setStatus.call(terminal, status);
+  }
+
+  // Merge before Pi writes OSC 7501 so its native `done` cannot end the terminal's turn early.
+  function mergeStatus(status) {
+    native = status;
+    publish();
+  }
+  terminal.setProgramStatus = mergeStatus;
+  return {
+    publish,
+    detach() {
+      if (terminal.setProgramStatus !== mergeStatus) return;
+      terminal.setProgramStatus = setStatus;
+      if (lastReport !== JSON.stringify(native)) setStatus.call(terminal, native);
+    },
+  };
+}
+
 export default function (pi) {
-  if (!enabled) {
+  const inCore = !!process.env.HC_TERMINAL_ID && !!process.env.HC_TERMINAL_SOCKET;
+  if (!inCore && !enabled) {
     return;
   }
 
@@ -61,9 +103,14 @@ export default function (pi) {
   let blockedMessage;
   let sessionRef;
   let sessionReady;
+  let coreStatus;
   let publishPending = false;
 
   function publish() {
+    if (inCore) {
+      coreStatus?.publish();
+      return;
+    }
     if (!sessionReady || publishPending) return;
     publishPending = true;
     // Herdr must bind a new/resumed session before it accepts that session's state.
@@ -99,7 +146,7 @@ export default function (pi) {
   });
 
   pi.events.on("herdr:blocked", (data) => {
-    if (!sessionReady) return;
+    if (!sessionReady && !coreStatus) return;
     if (data?.active) {
       blockedCount += 1;
       blockedMessage = data.label;
@@ -112,6 +159,15 @@ export default function (pi) {
 
   pi.on("session_start", (event, ctx) => {
     if (ctx.mode !== "tui") return;
+    if (inCore) {
+      coreStatus?.detach();
+      coreStatus = attachCoreStatus(ctx, () => {
+        if (blockedCount > 0) return { state: "blocked", kind: "permission", message: blockedMessage };
+        if (agents.size > 0 || workflows.size > 0) return { state: "working" };
+      });
+      publish();
+      return;
+    }
     mainActive = !ctx.isIdle();
     sessionRef = getSessionRef(ctx);
     sessionReady = sessionRef
@@ -122,7 +178,11 @@ export default function (pi) {
 
   pi.on("session_shutdown", () => {
     sessionReady = undefined;
+    coreStatus?.detach();
+    coreStatus = undefined;
   });
+
+  if (inCore) return;
 
   pi.on("agent_start", (_event, ctx) => {
     if (!sessionReady) return;

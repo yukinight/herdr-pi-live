@@ -1,8 +1,8 @@
 # herdr-pi-live
 
-A small [pi](https://pi.dev) extension that keeps [Herdr](https://herdr.dev)'s pane
-status at `working` while pi's **background subagents** (or workflows) are still
-running, instead of flipping to `idle` as soon as the spawning turn settles.
+A small [Pi](https://pi.dev) extension for [Herdr App and Herdr TUI](https://herdr.dev)
+that keeps the terminal status at `working` while Pi’s **background subagents**
+or workflows are still running.
 
 [Pi package gallery](https://pi.dev/packages/herdr-pi-live)
 
@@ -18,7 +18,10 @@ session only:
 Background subagents started through `@tintinweb/pi-subagents` are separate
 agent runs inside the same pi process. The spawning tool call returns
 immediately, the turn settles, and the pane is reported as `idle` while those
-agents keep working. Herdr's own agent guide documents the same limitation for
+agents keep working. In Herdr App, Pi’s native reporter likewise marks the root
+turn as `done` while its background work can continue.
+
+Herdr's own agent guide documents the same limitation for
 other agents: *"can be idle while background tasks or subagents keep running,
 so a settled-state wait is not proof those jobs have finished"*.
 
@@ -30,16 +33,18 @@ free while it is not.
 
 It reports `working` while the root session, a background subagent, or a workflow
 is active. When `herdr:blocked` signals an approval is pending, it reports
-`blocked` with the approval label. It reports `idle` after all work settles.
+`blocked` with the approval label. After all work settles, Herdr TUI receives
+`idle` and Herdr App shows Pi’s native status, such as `done`.
 
 ## Install
 
 Requirements:
 
-- Herdr 0.9.x with its pi integration installed (`herdr integration install pi`)
-- `@tintinweb/pi-subagents` (the source of the `subagents:*` events)
-- a pi TUI session inside a Herdr pane (`HERDR_ENV=1`); headless pi sessions
-  never report, and neither does this extension.
+- Herdr App with its bundled herdr-core (`hc`), or Herdr TUI 0.9.x with its Pi
+  integration installed (`herdr integration install pi`).
+- An interactive Pi session inside Herdr. For Herdr App, use Pi with OSC 7501
+  support (Pi 1.1 or newer). The extension detects the terminal automatically.
+- `@tintinweb/pi-subagents` provides `subagents:*` events for background work.
 
 From npm:
 
@@ -72,11 +77,15 @@ replace Herdr's own `herdr-agent-state.ts` — that one is rewritten by
   workflows (`subagents:workflow_started` / `workflow_settled`).
 - `subagents:created` is deliberately ignored: it is re-announced for resumed or
   already finished agents, so counting it would leave ids that never complete.
-- Session and state reports use the same increasing sequence for `herdr:pi`.
-  Once the extension reports, its sequence supersedes the built-in integration
-  and it continues reporting every state transition.
-- On session start, it sends the path or ID to Herdr before reporting state so
-  Herdr can associate updates with the right session after `/new` or `/resume`.
+- In Herdr App, the extension combines background work with Pi’s native
+  OSC 7501 status before it reaches the terminal. Native dialogs still show as
+  `blocked`, and Pi’s native outcome returns when background work finishes.
+- In Herdr TUI, session and state reports share an increasing sequence for
+  `herdr:pi`. Once the extension reports, its sequence supersedes the built-in
+  integration and it continues reporting every state transition.
+- On Herdr TUI session start, the extension sends the path or ID before
+  reporting state so Herdr can associate updates with the right session after
+  `/new` or `/resume`.
 - After a pane has switched pi sessions (`/new`, `/resume`), Herdr 0.9.5 stops
   ordering `herdr:pi` reports by `seq`, so the built-in integration's `idle` on
   turn settle can land after ours. When background work is still running, the
@@ -85,16 +94,20 @@ replace Herdr's own `herdr-agent-state.ts` — that one is rewritten by
 ## Verify
 
 ```bash
-# Herdr's live view of the pane's agent
+# Herdr App / herdr-core
+hc get <terminal-id>
+
+# Herdr TUI
 herdr api snapshot
 
 # Or block until the pane is really idle
 herdr agent wait <pane-id> --until idle
 ```
 
-Watch the pane while a background subagent is running: `agent_status` stays
-`working`; after the last agent finishes, it returns to `idle`. The extension is
-a no-op outside Herdr. Run `npm test` for the lifecycle regression tests.
+Watch the terminal after the root turn settles. In Herdr App, `status.state`
+stays `working` until the last background agent or workflow finishes. In Herdr
+TUI, `agent_status` stays `working` and then returns to `idle`. Run `npm test`
+for the lifecycle regression tests.
 
 ## Limitations
 
@@ -102,8 +115,7 @@ a no-op outside Herdr. Run `npm test` for the lifecycle regression tests.
   completion events are ignored. Reload while no background agent is running.
 - Agents held in pi-subagents' queue (`maxConcurrent`) count once they start.
   The pane can briefly show `idle` between queued agents.
-- Fixing this properly belongs in Herdr's own pi integration; this extension is
-  a stop-gap that survives `herdr update`.
+- On Herdr TUI, the extension survives `herdr update`.
 
 ## Uninstall
 

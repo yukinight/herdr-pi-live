@@ -7,16 +7,19 @@ import { test } from "node:test";
 process.env.HERDR_ENV = "1";
 process.env.HERDR_SOCKET_PATH = "test-socket";
 process.env.HERDR_PANE_ID = "w1:p1";
+delete process.env.HC_TERMINAL_ID;
+delete process.env.HC_TERMINAL_SOCKET;
 
 const { default: herdrLive } = await import("./herdr-live.ts");
 
-function setup(t, { file = "/sessions/root.jsonl", idle = true, mode = "tui", activate = herdrLive } = {}) {
+function setup(t, { file = "/sessions/root.jsonl", idle = true, mode = "tui", activate = herdrLive, terminal } = {}) {
   const sent = [];
   const events = new EventEmitter();
   const lifecycle = new EventEmitter();
   const ctx = {
     mode,
     isIdle: () => idle,
+    ui: { setWidget: (_key, create) => create?.({ terminal }) },
     sessionManager: {
       getSessionFile: () => file,
       getSessionId: () => "root-id",
@@ -151,4 +154,52 @@ test("does not report from headless sessions or after shutdown", async (t) => {
   tui.emit("subagents:disposed");
   await setImmediate();
   assert.deepEqual(tui.sent.map(({ method }) => method), ["pane.report_agent_session"]);
+});
+
+test("keeps the core terminal working across native settle and preserves native status", (t) => {
+  process.env.HC_TERMINAL_ID = "t1";
+  process.env.HC_TERMINAL_SOCKET = "test-core";
+  t.after(() => {
+    delete process.env.HC_TERMINAL_ID;
+    delete process.env.HC_TERMINAL_SOCKET;
+  });
+
+  const reports = [];
+  const setProgramStatus = (status) => reports.push(status);
+  const terminal = { setProgramStatus };
+  const headless = setup(t, { mode: "rpc", terminal });
+  headless.fire("session_start");
+  headless.emit("subagents:started", { id: "headless" });
+  assert.equal(terminal.setProgramStatus, setProgramStatus);
+  assert.deepEqual(reports, []);
+  t.mock.restoreAll();
+
+  const pi = setup(t, { terminal });
+  pi.fire("session_start");
+  terminal.setProgramStatus({ app: "pi", state: "working" });
+  pi.emit("subagents:started", { id: "agent" });
+  pi.emit("subagents:workflow_started", { id: "workflow" });
+  const done = { app: "pi", state: "done", message: "Named session" };
+  terminal.setProgramStatus(done);
+  pi.emit("subagents:completed", { id: "agent" });
+  assert.deepEqual(reports.map(({ state }) => state), ["working"]);
+
+  const blocked = { app: "pi", state: "blocked", kind: "question", message: "Continue?" };
+  terminal.setProgramStatus(blocked);
+  assert.deepEqual(reports.at(-1), blocked);
+  terminal.setProgramStatus(done);
+  assert.equal(reports.at(-1).state, "working");
+  pi.emit("herdr:blocked", { active: true, label: "Approve write" });
+  assert.deepEqual(reports.at(-1), { app: "pi", state: "blocked", kind: "permission", message: "Approve write" });
+  pi.emit("herdr:blocked", { active: false });
+  assert.equal(reports.at(-1).state, "working");
+  pi.emit("subagents:workflow_settled", { id: "workflow" });
+  assert.deepEqual(reports.at(-1), done);
+
+  pi.emit("subagents:started", { id: "second" });
+  assert.equal(reports.at(-1).state, "working");
+  pi.fire("session_shutdown");
+  assert.equal(terminal.setProgramStatus, setProgramStatus);
+  assert.deepEqual(reports.at(-1), done);
+  assert.equal(net.createConnection.mock.callCount(), 0);
 });
